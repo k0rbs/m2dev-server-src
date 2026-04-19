@@ -1,0 +1,62 @@
+#!/bin/bash
+
+# Configuration (à compléter)
+VM_USER="USER"
+VM_IP="IP_ADDRESS"
+REMOTE_SRC_DIR="/home/mt2/src"
+REMOTE_SERVER_DIR="/home/mt2/server"
+
+echo "=================================================="
+echo "Transfert des sources et Build natif (Tout-en-un)"
+echo "=================================================="
+# Pour éviter l'erreur de "multiplexage SSH / Broken pipe" sous Windows (Git Bash/MSYS2),
+# nous allons utiliser une SEULE et UNIQUE connexion SSH pour transférer les fichiers ET lancer la compilation !
+# Votre mot de passe ne sera demandé qu'une seule fois.
+
+# On pipe l'archive tar vers la commande SSH.
+# Une fois que 'tar -xzf' a terminé de lire l'archive, le shell distant continue d'exécuter la suite (la compilation).
+tar -czf - --exclude='build' --exclude='.git' . | ssh "${VM_USER}@${VM_IP}" "
+# Forcer la colorisation même sans TTY
+export CLICOLOR_FORCE=1
+export FORCE_COLOR=1
+
+set -e
+set -x
+
+# 1. Création du répertoire et extraction à la volée
+mkdir -p ${REMOTE_SRC_DIR}
+tar -xzf - -C ${REMOTE_SRC_DIR}
+
+# 2. Se rendre dans le répertoire du code source
+cd ${REMOTE_SRC_DIR}
+
+# 3. Configuration et Build avec CMake
+echo 'Configuration du build...'
+cmake -S . -B build
+echo 'Configuration réussie.'
+
+echo 'Build du projet...'
+cmake --build build -j\$(( \$(sysctl -n hw.ncpu) + 2 ))
+echo 'Build réussi.'
+
+# 4. Copie des fichiers compilés
+echo 'Copie du fichier game...'
+cp build/bin/game ${REMOTE_SERVER_DIR}/share/bin/game
+chmod 777 ${REMOTE_SERVER_DIR}/share/bin/game
+
+echo 'Copie du fichier db...'
+cp build/bin/db ${REMOTE_SERVER_DIR}/share/bin/db
+chmod 777 ${REMOTE_SERVER_DIR}/share/bin/db
+
+echo 'Copie du fichier qc...'
+cp build/bin/qc ${REMOTE_SERVER_DIR}/share/locale/english/quest/qc
+chmod 777 ${REMOTE_SERVER_DIR}/share/locale/english/quest/qc
+
+echo '---'
+echo 'Build et copie terminés avec succès.'
+"
+
+if [ $? -ne 0 ]; then
+    echo "Une erreur est survenue pendant le processus."
+    exit 1
+fi
